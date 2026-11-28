@@ -84,6 +84,10 @@ h1.view{font:700 26px/1.1 var(--display);letter-spacing:.02em;margin:0 0 4px;tex
 .chip.warn{background:var(--amber-bg);color:var(--amber)}
 .chip.bad{background:var(--bad-bg);color:var(--accent)}
 .chip.ok{background:var(--ok-bg);color:var(--ok)}
+.chip.due{background:var(--fg);color:var(--bg)}
+.duebox{display:grid;gap:6px}
+.duebox select{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:11px 12px;min-height:46px;font-weight:700}
+.duetot{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
 
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 .group-h{display:flex;justify-content:space-between;gap:10px;align-items:baseline;padding:14px 4px 8px}
@@ -268,7 +272,8 @@ td .bar{display:inline-block;vertical-align:middle;height:8px;width:calc(var(--w
 (function(){
 var SERVICE_TYPES=["Oil Change","Tire Rotation","Brake Inspection","Transmission Fluid","Inspection","Registration","Fuel Filter","Other"];
 var ROLES=["Admin","Manager","User"];
-var S={trucks:[],fuel:[],maint:[],users:[],role:null,pin:"",view:"trucks",param:null,rTruck:"all",rMode:"month",mTruck:"all",mTab:"upcoming",loaded:false};
+var DUE_ORDERS=["1st Due","2nd Due","3rd Due"];
+var S={trucks:[],fuel:[],maint:[],users:[],due:[],role:null,pin:"",view:"trucks",param:null,rTruck:"all",rMode:"month",mTruck:"all",mTab:"upcoming",loaded:false};
 var photoCache={}, photoPending={}, photoTries={};
 
 /* ---------- storage (per phone) ---------- */
@@ -344,6 +349,16 @@ function periodStats(tid,keyLen){ var r=fuelFor(tid), keys=[], out={};
     var miles=Math.max(0,hi-base);
     out[k]={miles:miles,gal:gal,fills:fills,mpg:gal>0&&miles>0?miles/gal:null}; });
   return out; }
+/* Due order: each change in the Due Order Log starts a stretch that runs until the truck's next change.
+   Miles in a stretch = odometer at the next change (or the truck's current odometer) minus the odometer at this change. */
+function dueLogFor(tid){ return S.due.filter(function(d){return d.truck===tid;}).sort(function(a,b){return a.at<b.at?-1:a.at>b.at?1:0;}); }
+function curDue(tid){ var l=dueLogFor(tid); return l.length?l[l.length-1]:null; }
+function duePeriods(tid){ var l=dueLogFor(tid), cur=maxOdo(tid);
+  return l.map(function(d,i){ var nx=l[i+1], end=nx?nx.odo:cur; if(!nx&&end!=null&&d.odo!=null&&end<d.odo) end=d.odo;
+    return {d:d,from:d.at,to:nx?nx.at:null,start:d.odo,end:end,miles:end!=null&&d.odo!=null?Math.max(0,end-d.odo):null,current:!nx}; }); }
+function dueTotals(tid){ var t={}; DUE_ORDERS.forEach(function(o){t[o]=0;}); duePeriods(tid).forEach(function(p){ if(t[p.d.order]!=null&&p.miles) t[p.d.order]+=p.miles; }); return t; }
+function shortDate(s){ var d=toDate(s); if(!d) return ""; var o={month:"short",day:"numeric"}; if(d.getFullYear()!==new Date().getFullYear()) o.year="numeric"; return d.toLocaleDateString(undefined,o); }
+function dueChipFor(tid){ var c=curDue(tid); return c?'<span class="chip due">'+esc(c.order)+'</span>':''; }
 function yearStats(tid){ var y=String(new Date().getFullYear()); return periodStats(tid,4)[y]||{miles:0,gal:0,fills:0,mpg:null}; }
 
 /* Upcoming: the newest record of each service type per truck carries the reminder, so an
@@ -412,7 +427,7 @@ function viewTrucks(v,fab){
   v.innerHTML='<h1 class="view">Trucks</h1><p class="sub">'+list.length+' vehicles · tap a truck for its full record</p>'+
   (list.length?'<div class="trucks">'+list.map(function(t){ var y=yearStats(t.id), u=dueCount(t.id);
     return '<button class="truck" data-open-truck="'+esc(t.id)+'"><div class="photo"><span class="ph">'+esc(initials(t.name))+'</span>'+photoImg(t.image,"")+'</div>'+
-      '<div class="body"><div class="row"><div class="grow"><div class="tname">'+esc(t.name)+'</div><div class="meta">'+esc(t.plate||"No plate")+'</div></div>'+(u?'<span class="chip warn">'+u+' service due</span>':'')+'</div>'+
+      '<div class="body"><div class="row"><div class="grow"><div class="tname">'+esc(t.name)+'</div><div class="meta">'+esc(t.plate||"No plate")+'</div></div>'+dueChipFor(t.id)+(u?'<span class="chip warn">'+u+' service due</span>':'')+'</div>'+
       '<div><div class="label" style="margin-bottom:6px">Odometer</div>'+odo(maxOdo(t.id))+'</div>'+
       '<div class="stats"><div class="stat"><div class="v">'+n0(y.miles)+'</div><div class="k">Miles in '+yr+'</div></div><div class="stat"><div class="v">'+n0(y.gal)+'</div><div class="k">Gallons in '+yr+'</div></div></div>'+
       '<div>'+regChip(t)+'</div></div></button>'; }).join("")+'</div>':'<div class="panel"><div class="empty">No trucks in the sheet yet.</div></div>');
@@ -425,11 +440,25 @@ function viewTruck(v){
   var months=periodStats(t.id,7), mk=Object.keys(months).sort().reverse().slice(0,6);
   var ml=S.maint.filter(function(m){return m.truck===t.id;}).sort(function(a,b){return a.date<b.date?1:-1;});
   var fills=fuelFor(t.id).reverse().slice(0,5);
+  var cd=curDue(t.id), per=duePeriods(t.id), cp=per.length?per[per.length-1]:null, tots=dueTotals(t.id);
+  var dueBox='<div class="duebox"><label class="label" for="dueSel">Due order</label><select id="dueSel" data-due-truck="'+esc(t.id)+'">'+
+    (cd?'':'<option value="" selected>Not set</option>')+DUE_ORDERS.map(function(o){return '<option'+(cd&&cd.order===o?' selected':'')+'>'+o+'</option>';}).join("")+'</select>'+
+    (cd?'<div class="kv" style="margin-top:4px"><div><div class="k">Selected on</div><div class="v">'+esc(fmtDT(cd.at))+'</div></div><div><div class="k">Miles since</div><div class="v num">'+n0(cp.miles)+' mi</div></div></div>'+
+      '<div class="hint">Started at '+n0(cd.odo)+' mi'+(cd.by?' · set by '+esc(cd.by):'')+'. Changing the due order starts a new date and resets the miles.</div>'
+     :'<div class="hint">Pick 1st, 2nd or 3rd due. The date and miles are logged from that point until you change it.</div>')+'</div>';
+  var dueSec='<section><div class="group-h"><h2>Due order log</h2><span class="label">'+per.length+' change'+(per.length===1?'':'s')+'</span></div>'+
+    (per.length?'<div class="panel tablewrap"><table><thead><tr><th>Due order</th><th>Dates</th><th class="n hide-sm">Odometer</th><th class="n">Miles</th></tr></thead><tbody>'+
+      per.slice().reverse().map(function(p){ return '<tr'+(isAdmin()?' class="link" data-edit-due="'+esc(p.d.id)+'"':'')+'><td>'+esc(p.d.order)+'</td><td>'+esc(shortDate(p.from))+' – '+(p.current?'now':esc(shortDate(p.to)))+'</td>'+
+        '<td class="n hide-sm">'+n0(p.start)+' – '+(p.end==null?'—':n0(p.end))+'</td><td class="n">'+n0(p.miles)+(p.current?' so far':'')+'</td></tr>'; }).join("")+'</tbody></table></div>'+
+      '<div class="duetot">'+DUE_ORDERS.map(function(o){return '<div class="kpi"><div class="k">Miles as '+o+'</div><div class="v num">'+n0(tots[o])+'</div></div>';}).join("")+'</div>'+
+      '<p class="hint" style="margin-top:8px">Each change starts a new stretch. Miles = odometer at the next change (or the truck\'s latest reading) minus the odometer at this change.'+(isAdmin()?' Tap a row to fix or delete it.':'')+'</p>'
+     :'<div class="panel"><div class="empty">No due order set yet. Use the Due order dropdown above.</div></div>')+'</section>';
   v.innerHTML='<button class="back" data-go="trucks">‹ All trucks</button><div class="stack">'+
   '<div class="hero"><div class="photo"><span class="ph">'+esc(initials(t.name))+'</span>'+photoImg(t.image,t.name)+'</div><div class="body">'+
     '<div class="row"><div class="grow"><h1 class="view">'+esc(t.name)+'</h1><div class="meta">'+esc(t.plate||"No plate")+'</div></div>'+(isAdmin()?'<button class="btn" data-edit-truck="'+esc(t.id)+'">Edit</button>':'')+'</div>'+
     '<div class="row"><button class="btn primary" data-add-maint="'+esc(t.id)+'">'+icon("wrench")+'Log service</button><button class="btn" data-report="'+esc(t.id)+'">'+icon("chart")+'Fuel report</button></div>'+
     '<div><div class="label" style="margin-bottom:6px">Odometer</div>'+odo(maxOdo(t.id))+(lf?'<div class="hint" style="margin-top:6px">Last fill-up '+esc(fmtDT(lf.ts))+(lf.driver?" · "+esc(lf.driver):"")+'</div>':'')+'</div>'+
+    dueBox+
     '<div>'+regChip(t)+'</div>'+
     '<div class="kv"><div><div class="k">Miles in '+yr+'</div><div class="v num">'+n0(y.miles)+'</div></div><div><div class="k">Gallons in '+yr+'</div><div class="v num">'+n0(y.gal)+'</div></div>'+
     '<div><div class="k">MPG in '+yr+'</div><div class="v num">'+(y.mpg?y.mpg.toFixed(1):"—")+'</div></div><div><div class="k">Fill-ups in '+yr+'</div><div class="v num">'+n0(y.fills)+'</div></div>'+
@@ -437,6 +466,7 @@ function viewTruck(v){
     '<div><div class="k">Registration expires</div><div class="v">'+(t.regExp?fmtDate(t.regExp):"—")+'</div></div><div><div class="k">Truck ID</div><div class="v num">'+esc(t.truckId==null?"—":t.truckId)+'</div></div></div>'+
   '</div></div>'+
   '<section><div class="group-h"><h2>Upcoming service</h2><span class="label">'+due.length+'</span></div><div class="panel">'+(due.length?due.map(dueItem).join(""):'<div class="empty">Nothing scheduled. Set a next service when you log maintenance.</div>')+'</div></section>'+
+  dueSec+
   '<section><div class="group-h"><h2>Recent months</h2><button class="linkbtn" data-report="'+esc(t.id)+'">Full report ›</button></div><div class="panel tablewrap">'+
     (mk.length?'<table><thead><tr><th>Month</th><th class="n">Miles</th><th class="n">Gallons</th><th class="n">MPG</th></tr></thead><tbody>'+
      mk.map(function(k){var r=months[k];return '<tr><td>'+esc(monthLabel(k))+'</td><td class="n">'+n0(r.miles)+'</td><td class="n">'+n1(r.gal)+'</td><td class="n">'+(r.mpg?r.mpg.toFixed(1):"—")+'</td></tr>';}).join("")+'</tbody></table>'
@@ -727,6 +757,30 @@ function maintForm(id,preset){
     onDelete:m&&isAdmin()?function(){ return api("deleteMaint",S.pin,m.id); }:null });
 }
 
+function dueForm(id,tid,order){
+  var d=id?S.due.filter(function(x){return x.id===id;})[0]:null; if(d) tid=d.truck;
+  var prev=dueLogFor(tid).filter(function(x){return !d||x.id!==d.id;}).filter(function(x){return !d||x.at<d.at;}).pop()||null;
+  var at=d?d.at.slice(0,16):localStamp(new Date()).slice(0,16), o=d?d.odo:maxOdo(tid);
+  openSheet({title:d?"Edit due order change":"Due order · "+truckName(tid), saveLabel:"Save",
+    body:'<div class="field"><label for="dOrder">Due order <span class="req">*</span></label><select id="dOrder" name="order">'+DUE_ORDERS.map(function(x){return '<option'+(x===(d?d.order:order)?' selected':'')+'>'+x+'</option>';}).join("")+'</select><div class="hint" id="dWho"></div></div>'+
+      '<div class="two"><div class="field"><label for="dAt">Date &amp; time <span class="req">*</span></label><input id="dAt" name="at" type="datetime-local" value="'+esc(at)+'"></div>'+
+      '<div class="field"><label for="dOdo">Odometer <span class="req">*</span></label><input id="dOdo" class="big" name="odo" type="number" inputmode="decimal" step="0.1" min="0" value="'+(o==null?"":esc(o))+'"></div></div>'+
+      '<div class="hint" id="dWarn">'+(d?'':'Filled in with the truck\'s latest reading. Change it if the dash shows something different.')+'</div>'+
+      '<div class="field"><label for="dBy">Changed by</label><input id="dBy" name="by" type="text" autocomplete="name" value="'+esc(d?d.by:(store("emsDriver")||""))+'" placeholder="Your name"></div>',
+    after:function(form){ function upd(){ var others=S.trucks.filter(function(t){ if(t.id===tid) return false; var c=curDue(t.id); return c&&c.order===form.order.value; });
+        $("#dWho").textContent=others.length&&!d?others.map(function(t){return t.name;}).join(", ")+(others.length>1?" are":" is")+" also "+form.order.value+". Change "+(others.length>1?"them":"it")+" too so each log stays right.":"";
+        $("#dWho").className=others.length&&!d?"hint warn":"hint";
+        var v=parseFloat(form.odo.value), w=$("#dWarn");
+        if(prev&&prev.odo!=null&&!isNaN(v)&&v<prev.odo){ w.textContent="That's lower than the odometer at the last change ("+n0(prev.odo)+"). Double-check it."; w.className="hint warn"; }
+        else if(!isNaN(v)&&w.className==="hint warn"){ w.textContent=""; w.className="hint"; } }
+      form.order.onchange=upd; form.odo.oninput=upd; upd(); },
+    validate:function(form){ if(!form.at.value) return "Enter the date and time."; if(isNaN(parseFloat(form.odo.value))) return "Enter the odometer reading."; return ""; },
+    onSave:function(form){ var rec={truck:tid,order:form.order.value,at:form.at.value.length===16?form.at.value+":00":form.at.value,odo:parseFloat(form.odo.value),by:form.by.value.trim()};
+      if(rec.by) store("emsDriver",rec.by);
+      return api("saveDue",S.pin,d?d.id:"",rec).then(function(){ return d?"Change updated":truckName(tid)+" is now "+rec.order; }); },
+    onDelete:d&&isAdmin()?function(){ return api("deleteDue",S.pin,d.id); }:null });
+}
+
 function truckForm(id){
   var t=id?truckById(id):null; var image=t?t.image:"";
   var nextId=Math.max.apply(null,[0].concat(S.trucks.map(function(x){return +x.truckId||0;})))+1;
@@ -770,7 +824,7 @@ function shrink(file,max){ return new Promise(function(res,rej){
 /* ---------- navigation ---------- */
 function go(view,param){ S.view=view; S.param=param||null; render(); window.scrollTo(0,0); var mn=document.querySelector("main"); if(mn) mn.scrollTop=0; }
 document.addEventListener("click",function(e){
-  var el=e.target.closest("[data-tab],[data-go],[data-open-truck],[data-edit-fuel],[data-view-maint],[data-edit-maint],[data-edit-truck],[data-edit-user],[data-add-maint],[data-report],[data-r-truck],[data-r-mode],[data-m-truck],[data-m-tab],[data-open-att]");
+  var el=e.target.closest("[data-tab],[data-go],[data-open-truck],[data-edit-fuel],[data-view-maint],[data-edit-maint],[data-edit-truck],[data-edit-user],[data-add-maint],[data-report],[data-r-truck],[data-r-mode],[data-m-truck],[data-m-tab],[data-open-att],[data-edit-due]");
   if(!el||!S.role) return; var d=el.dataset;
   if(d.openAtt){ if(e.target.closest("[data-remove-att]")) return; e.preventDefault(); openAttachment(d.openAtt); return; }
   if(d.tab){ if(d.tab==="logService"){ maintForm(null,S.view==="truck"?S.param:(S.view==="maint"&&S.mTruck!=="all"?S.mTruck:null)); return; } go(d.tab); return; }
@@ -787,13 +841,17 @@ document.addEventListener("click",function(e){
   if(d.viewMaint){ maintView(d.viewMaint); return; }
   if(d.editMaint){ $("#sheetHost").innerHTML=""; maintForm(d.editMaint); return; }
   if(d.editUser){ userForm(d.editUser); return; }
+  if(d.editDue){ dueForm(d.editDue); return; }
 });
+document.addEventListener("change",function(e){ var sel=e.target.closest("[data-due-truck]"); if(!sel||!S.role||!sel.value) return;
+  var tid=sel.getAttribute("data-due-truck"), c=curDue(tid), pick=sel.value;
+  sel.value=c?c.order:""; if(c&&c.order===pick) return; dueForm(null,tid,pick); });
 
 /* ---------- load ---------- */
 var loading=false;
 function load(quiet){
   if(loading) return Promise.resolve(); loading=true; $("#refreshBtn").classList.add("spin");
-  return api("getData",S.pin).then(function(d){ S.role=d.role; S.trucks=d.trucks; S.fuel=d.fuel; S.maint=d.maint; S.users=d.users; S.loaded=true; render(); })
+  return api("getData",S.pin).then(function(d){ S.role=d.role; S.trucks=d.trucks; S.fuel=d.fuel; S.maint=d.maint; S.users=d.users; S.due=d.dueLog||[]; S.loaded=true; render(); })
     .catch(function(e){ var m=msg(e); if(/PIN/.test(m)){ store("emsPin",null); S.role=null; showGate(m); } else if(!quiet) toast(m); })
     .then(function(){ loading=false; $("#refreshBtn").classList.remove("spin"); });
 }

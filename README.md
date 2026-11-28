@@ -27,6 +27,7 @@ The script finds data by tab name and column header. **Don't rename these tabs o
 | Maintenance Log | Maintenance ID, Truck, Service Date, Service Type, Odometer Reading, Service Provider, Work Performed/Noted, Next Service, Next Scheduled Service, Next Service Date, Next Service Mileage |
 | Maintenance Attachments | Attachment ID, Maintenance ID, Photo (a Drive path such as `Maintenance Attachments_Images/Attach.20261026-150000.invoice.pdf`) |
 | Users | Username, Email, Role |
+| Due Order Log (made by the script the first time it's needed) | Change ID, Truck, Due Order, Changed At, Odometer, Changed By |
 
 Adding new columns is fine. Truck photos are in the Drive folder `Truck_Images`; maintenance attachments are in `Maintenance Attachments_Images`.
 
@@ -43,6 +44,7 @@ The PINs are not in this repository. They are stored in the Apps Script project 
 
 - **Miles for a month or year:** the highest odometer reading in that period minus the highest reading before it. A truck's first period starts from its first reading. A mistyped low reading doesn't inflate the totals; a mistyped high reading does, so fix those in the sheet.
 - **Gallons:** every fill-up in the period.
+- **Due order (1st / 2nd / 3rd due):** set from the dropdown on a truck's page. Each change is a row in Due Order Log and starts a new stretch: miles = odometer at the truck's next change (or its current odometer) minus the odometer at this change. Crew can change it; only admins can edit or delete past changes.
 - **Upcoming service:** the most recent record of each service type per truck sets the next service, by date or mileage. *Due soon* means within 15 days or 500 miles; *Overdue* means past it. The truck's current odometer is its highest reading from fill-ups or service records.
 
 ## Making changes
