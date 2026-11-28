@@ -71,7 +71,7 @@ The PINs are not in this repository. They are stored in the Apps Script project 
 
 ### Email alerts and monthly report
 Sent by the data script from emschief's Gmail. Admins choose which emails are on and who gets each one in the app under **More → Settings → Email alerts** (only people on the Users list). Until that is saved, Admins and Managers get both.
-- **Service alerts:** every morning at 7 AM Eastern, when a service becomes due soon or overdue, or a registration is within 30 days of expiring. Each item is emailed once when it becomes due soon and once when it becomes overdue.
+- **Service alerts:** one email when a service becomes due soon, and one more if it becomes overdue (registrations too, within 30 days of expiring). The script checks each morning at 7 AM Eastern and sends nothing on days with nothing new.
 - **Monthly report:** on the 1st at 7 AM Eastern, for the month before: miles, gallons, MPG and fill-ups per truck, services performed, and what's due now.
 
 The schedule is turned on by running `setupEmailTriggers` once in the Apps Script editor (choose it in the function list, then Run). `stopEmailTriggers` turns it off. `testServiceAlert` and `testMonthlyReport` email a preview to emschief only.

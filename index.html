@@ -565,7 +565,7 @@ function viewSettings(v){
   var ef=$("#emailForm"); if(ef) wireEmail(ef);
 }
 /* Email alerts (admin): which emails are on and who gets each one. Saved in the data script. */
-var EMAIL_KINDS=[["alerts","Service alerts","Every morning at 7 AM, when a service becomes due soon or overdue, or a registration is within 30 days of expiring."],
+var EMAIL_KINDS=[["alerts","Service alerts","One email when a service becomes due soon, and one more if it becomes overdue. Registrations are included within 30 days of expiring. No email on days with nothing new (the app checks each morning at 7 AM)."],
   ["monthly","Monthly report","On the 1st at 7 AM: last month's miles, gallons and services for each truck, plus what's due."]];
 function emailPanel(){ var es=S.email;
   if(!es) return '<div class="panel" style="padding:16px"><div class="label">Email alerts</div><div class="hint" style="margin-top:8px">Refresh to load the email settings.</div></div>';
