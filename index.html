@@ -553,6 +553,7 @@ function viewSettings(v){
      '<div class="hint">4 to 10 digits each. Everyone will need to enter the new PIN the next time the app checks it.</div><div class="err" id="pinErr" hidden></div><button class="btn primary" type="submit">Save PINs</button></form>'
    :'<form class="panel" id="adminForm" style="padding:16px;display:grid;gap:14px"><div class="label">Admin access</div><div class="field"><label for="adminPin">Admin PIN</label><input id="adminPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="10"></div>'+
      '<div class="hint">Admins can add and edit trucks and users, and delete records.</div><div class="err" id="adminErr" hidden></div><button class="btn" type="submit">Unlock admin</button></form>')+
+  (isAdmin()?emailPanel():'')+
   '<div class="panel" style="padding:16px;display:grid;gap:12px"><div class="label">This phone</div><div class="hint">Locking removes the saved PIN from this phone.</div><button class="btn danger" id="lockBtn" type="button">Lock this phone</button></div>'+
   '<p class="hint">Data lives in the “Gas Records (Responses)” Google Sheet. Fuel and mileage come from the Google Form (the “Form Responses 5” tab).</p></div>';
   var pf=$("#pinForm"); if(pf) pf.onsubmit=function(e){ e.preventDefault(); var c=$("#newCrew").value.trim(), a=$("#newAdmin").value.trim();
@@ -561,6 +562,36 @@ function viewSettings(v){
     api("login",p).then(function(role){ if(role!=="admin") throw new Error("That's the crew PIN. Enter the admin PIN."); S.pin=p; store("emsPin",p); toast("Admin unlocked"); return load(); })
       .catch(function(err){ var x=$("#adminErr"); x.textContent=msg(err); x.hidden=false; }); };
   $("#lockBtn").onclick=function(){ store("emsPin",null); S.pin=""; S.role=null; showGate(); };
+  var ef=$("#emailForm"); if(ef) wireEmail(ef);
+}
+/* Email alerts (admin): which emails are on and who gets each one. Saved in the data script. */
+var EMAIL_KINDS=[["alerts","Service alerts","Every morning at 7 AM, when a service becomes due soon or overdue, or a registration is within 30 days of expiring."],
+  ["monthly","Monthly report","On the 1st at 7 AM: last month's miles, gallons and services for each truck, plus what's due."]];
+function emailPanel(){ var es=S.email;
+  if(!es) return '<div class="panel" style="padding:16px"><div class="label">Email alerts</div><div class="hint" style="margin-top:8px">Refresh to load the email settings.</div></div>';
+  var people=S.users.filter(function(u){return /@/.test(u.email||"");});
+  return '<form class="panel" id="emailForm" style="padding:16px;display:grid;gap:16px"><div class="label">Email alerts</div>'+
+    EMAIL_KINDS.map(function(k){ var c=es[k[0]]||{on:true,to:[]};
+      return '<div class="field" style="gap:8px"><label class="seg pick'+(c.on?' on':'')+'" style="justify-self:start"><input type="checkbox" data-em-on="'+k[0]+'"'+(c.on?' checked':'')+'> '+k[1]+(c.on?' on':' off')+'</label>'+
+        '<div class="hint">'+esc(k[2])+'</div>'+
+        (people.length?'<div class="radios">'+people.map(function(u){ var e=String(u.email).trim().toLowerCase(), on=c.to.indexOf(e)>=0;
+          return '<label class="seg pick'+(on?' on':'')+'"><input type="checkbox" data-em-to="'+k[0]+'" value="'+esc(e)+'"'+(on?' checked':'')+'> '+esc(u.username||e)+' <span style="opacity:.6;font-weight:500">'+esc(u.role||"")+'</span></label>'; }).join("")+'</div>'
+          :'<div class="hint warn">Add people with email addresses under More → Users first.</div>')+
+        '<button type="button" class="btn" data-em-test="'+k[0]+'" style="justify-self:start">Save and send a test</button></div>'; }).join("")+
+    '<div class="hint">Only people on the Users list can get these emails. Tap a name to add or remove them.</div><div class="err" id="emailErr" hidden></div>'+
+    '<button class="btn primary" type="submit">Save email settings</button></form>'; }
+function wireEmail(f){
+  function read(){ var o={}; EMAIL_KINDS.forEach(function(k){ o[k[0]]={on:f.querySelector('[data-em-on="'+k[0]+'"]').checked,
+    to:[].slice.call(f.querySelectorAll('[data-em-to="'+k[0]+'"]:checked')).map(function(x){return x.value;})}; }); return o; }
+  function err(m){ var x=$("#emailErr"); x.textContent=m||""; x.hidden=!m; }
+  function save(){ err(""); return api("saveEmailSettings",S.pin,read()).then(function(r){ S.email=r; return r; }); }
+  f.addEventListener("change",function(e){ var cb=e.target; if(cb.type!=="checkbox") return; cb.parentNode.classList.toggle("on",cb.checked);
+    if(cb.hasAttribute("data-em-on")){ var k=EMAIL_KINDS.filter(function(x){return x[0]===cb.getAttribute("data-em-on");})[0]; cb.parentNode.lastChild.textContent=" "+k[1]+(cb.checked?" on":" off"); } });
+  f.onsubmit=function(e){ e.preventDefault(); var b=f.querySelector("[type=submit]"); b.disabled=true;
+    save().then(function(){ toast("Email settings saved"); }).catch(function(x){ err(msg(x)); }).then(function(){ b.disabled=false; }); };
+  f.querySelectorAll("[data-em-test]").forEach(function(b){ b.onclick=function(){ var k=b.getAttribute("data-em-test"); b.disabled=true; b.textContent="Sending…";
+    save().then(function(r){ return api("sendTestEmail",S.pin,k).then(function(){ toast("Test sent to "+r[k].to.length+" "+(r[k].to.length===1?"person":"people")); }); })
+      .catch(function(x){ err(msg(x)); }).then(function(){ b.disabled=false; b.textContent="Save and send a test"; }); }; });
 }
 
 /* ---------- forms ---------- */
@@ -851,7 +882,7 @@ document.addEventListener("change",function(e){ var sel=e.target.closest("[data-
 var loading=false;
 function load(quiet){
   if(loading) return Promise.resolve(); loading=true; $("#refreshBtn").classList.add("spin");
-  return api("getData",S.pin).then(function(d){ S.role=d.role; S.trucks=d.trucks; S.fuel=d.fuel; S.maint=d.maint; S.users=d.users; S.due=d.dueLog||[]; S.loaded=true; render(); })
+  return api("getData",S.pin).then(function(d){ S.role=d.role; S.trucks=d.trucks; S.fuel=d.fuel; S.maint=d.maint; S.users=d.users; S.due=d.dueLog||[]; S.email=d.emailSettings||null; S.loaded=true; render(); })
     .catch(function(e){ var m=msg(e); if(/PIN/.test(m)){ store("emsPin",null); S.role=null; showGate(m); } else if(!quiet) toast(m); })
     .then(function(){ loading=false; $("#refreshBtn").classList.remove("spin"); });
 }
