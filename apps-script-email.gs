@@ -130,9 +130,36 @@ function dueHtml_(d, items, freshKeys) {
         '</td><td style="' + TD_ + '">' + statusPill_(x.status) + '</td></tr>';
     }).join('') + '</table>';
 }
-function send_(to, subject, html) {
-  MailApp.sendEmail({ to: to.join(','), subject: subject, htmlBody: html, name: 'EMS Trucks',
-    body: subject + '\n\nOpen the app: ' + APP_URL });
+/* Sending. When Script properties has RESEND_API_KEY and MAIL_FROM, mail goes out through Resend (resend.com)
+   from the department's own domain, so Comcast, Verizon and others accept it. Without them it uses Google mail as before.
+   If Resend fails, the email still goes out through Google mail and the error is saved as MAIL_LAST_ERROR.
+   Test emails (strict) show the Resend error instead, so a bad key or unverified domain is caught right away. */
+function send_(to, subject, html, strict) {
+  var p = PropertiesService.getScriptProperties();
+  var key = (p.getProperty('RESEND_API_KEY') || '').trim(), from = (p.getProperty('MAIL_FROM') || '').trim();
+  var text = subject + '\n\nOpen the app: ' + APP_URL;
+  if (key && from) {
+    var err = resendSend_(key, from, (p.getProperty('MAIL_REPLY_TO') || '').trim(), to, subject, html, text);
+    if (!err) { p.deleteProperty('MAIL_LAST_ERROR'); return; }
+    p.setProperty('MAIL_LAST_ERROR', new Date().toISOString() + ' ' + err);
+    if (strict) throw new Error('Email service (Resend) refused the email: ' + err);
+    console.warn('Resend failed, using Google mail instead: ' + err);
+  }
+  MailApp.sendEmail({ to: to.join(','), subject: subject, htmlBody: html, name: 'EMS Trucks', body: text });
+}
+/* One call to Resend's API. Returns '' when sent, otherwise the reason. */
+function resendSend_(key, from, replyTo, to, subject, html, text) {
+  var body = { from: from, to: to.slice(0, 50), subject: subject, html: html, text: text };
+  if (replyTo) body.reply_to = replyTo;
+  try {
+    var r = UrlFetchApp.fetch('https://api.resend.com/emails', {
+      method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + key }, payload: JSON.stringify(body) });
+    var code = r.getResponseCode();
+    if (code >= 200 && code < 300) return '';
+    var msg = r.getContentText(); try { msg = JSON.parse(msg).message || msg; } catch (e) {}
+    return 'HTTP ' + code + ': ' + String(msg).slice(0, 300);
+  } catch (e) { return String(e && e.message || e); }
 }
 
 /* Daily check. Emails only when something newly becomes due soon or overdue, listing everything currently due. */
@@ -154,7 +181,7 @@ function serviceAlert_(test, testTo) {
     (test ? '<p style="background:#FDF1DC;padding:8px 10px;border-radius:8px">Test email: this is what the daily service alert looks like.</p>' : '') +
     '<p style="margin:0 0 10px">' + (nFresh ? 'New since the last alert are marked <b style="color:#C8102E">NEW</b>.' : 'Everything currently due or overdue:') + '</p>' +
     dueHtml_(d, items, fresh));
-  send_(test ? testTo : cfg.to, subject, html);
+  send_(test ? testTo : cfg.to, subject, html, test);
   return 'Sent: ' + subject;
 }
 
@@ -203,7 +230,7 @@ function monthlyReport_(test, testTo) {
     (test ? '<p style="background:#FDF1DC;padding:8px 10px;border-radius:8px">Test email: this is what the monthly report looks like. A real one is sent on the 1st for the month before.</p>' : '') +
     summary + sections +
     '<p style="font-size:12px;color:#5A6878;margin-top:16px">Miles and gallons come from the Google Form fill-ups, using the same rules as the app\'s Reports screen.</p>');
-  send_(test ? testTo : cfg.to, subject, html);
+  send_(test ? testTo : cfg.to, subject, html, test);
   if (!test) props.setProperty('LAST_REPORT', key);
   return 'Sent: ' + subject;
 }
