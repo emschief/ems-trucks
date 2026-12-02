@@ -131,7 +131,7 @@ function dueHtml_(d, items, freshKeys) {
     }).join('') + '</table>';
 }
 /* Sending. When Script properties has RESEND_API_KEY and MAIL_FROM, mail goes out through Resend (resend.com)
-   from the department's own domain, so Comcast, Verizon and others accept it. Without them it uses Google mail as before.
+   from the department's own domain, so Comcast, Verizon and others accept it. Without them it sends through this account's Gmail.
    If Resend fails, the email still goes out through Google mail and the error is saved as MAIL_LAST_ERROR.
    Test emails (strict) show the Resend error instead, so a bad key or unverified domain is caught right away. */
 function send_(to, subject, html, strict) {
@@ -145,7 +145,9 @@ function send_(to, subject, html, strict) {
     if (strict) throw new Error('Email service (Resend) refused the email: ' + err);
     console.warn('Resend failed, using Google mail instead: ' + err);
   }
-  MailApp.sendEmail({ to: to.join(','), subject: subject, htmlBody: html, name: 'EMS Trucks', body: text });
+  /* GmailApp, not MailApp: MailApp sends from a Google bounce address that Comcast rejects ("sender rejected").
+     GmailApp sends as this account itself (it shows in its Sent folder), which Comcast accepts. */
+  GmailApp.sendEmail(to.join(','), subject, text, { htmlBody: html, name: 'EMS Trucks' });
 }
 /* One call to Resend's API. Returns '' when sent, otherwise the reason. */
 function resendSend_(key, from, replyTo, to, subject, html, text) {
